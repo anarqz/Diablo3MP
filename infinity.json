@@ -62,6 +62,7 @@
   "mod": {
     "id": "diablo3mp",
     "name": "Diablo3MP",
+    "repo": "anarqz/Diablo3MP",
     "mods_dir": "{install}/mods",
     "launch_args": [
       "play",
