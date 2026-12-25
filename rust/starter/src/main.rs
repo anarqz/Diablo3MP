@@ -10,6 +10,7 @@
 //! program if not given):
 //!   server    the Diablo3MP server, https://<host>:8460
 //!   identity  the Identity Provider the player's account is at
+//!   beholder  (optional) the network's Beholder, for its list of friends and rooms; Infinity's if not given
 //!   pin_name  (optional) the player's gamertag, shown also offline
 //!   ca        (optional) the server's certificate authority; ca.pem next to the settings file if not given
 //! The player's account itself is the one the launcher signed in on this computer: the mod has it from the Infinity SDK
@@ -108,6 +109,7 @@ fn online(file: &Path) -> Result<Vec<(&'static str, OsString)>, Box<dyn Error>> 
         ("D3MP_ENDPOINT", endpoint.into()),
         ("D3MP_CA", ca.into()),
         ("D3MP_IDENTITY", identity.into()),
+        ("D3MP_BEHOLDER", settings.get("beholder").unwrap_or_default().trim_end_matches('/').into()),
         ("D3_MENU_ALL", "1".into()), // (the runtime hides the online menus)
     ])
 }

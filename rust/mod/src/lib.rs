@@ -5,6 +5,7 @@
 //!   D3MP_CA      the file with the certificate authority to trust
 //!   D3MP_ENDPOINT  the server's own URL, which identity tokens are made for
 //!   D3MP_IDENTITY  the Identity Provider's URL
+//!   D3MP_BEHOLDER  (optional) the network's Beholder URL; Infinity's if not given or empty
 //!   D3MP_INFINITY  the Infinity SDK's library (infinity.dll, libinfinity.so): the player's account, friends and passes
 //!   D3MP_DATA    a folder the SDK may keep its small key in
 //!   D3MP_NAME    (optional) the player's gamertag, until the SDK says it
@@ -109,8 +110,9 @@ fn load(api: *const host::Api) -> Result<(), String> {
     let library = var("D3MP_INFINITY").ok_or("no D3MP_INFINITY")?;
     let data = var("D3MP_DATA").ok_or("no D3MP_DATA")?;
     let gamertag = var("D3MP_NAME").unwrap_or_default();
+    let beholder = var("D3MP_BEHOLDER").unwrap_or_default();
     // (no SDK, such as on a system too old for its library: the game plays offline, as without the mod)
-    if let Err(why) = infinity::open(library.as_ref(), data.as_ref(), &identity) {
+    if let Err(why) = infinity::open(library.as_ref(), data.as_ref(), &identity, &beholder) {
         log!("playing offline: {why}");
         return Ok(());
     }

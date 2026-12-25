@@ -136,12 +136,12 @@ unsafe extern "C" fn log_line(_: *mut c_void, line: *const c_char) {
 }
 
 /// Opens the SDK, once. `library`: infinity.dll or libinfinity.so; `folder`: where it may keep its small key;
-/// `identity`: the Identity service the server takes passes of.
-pub fn open(library: &Path, folder: &Path, identity: &str) -> Result<(), String> {
+/// `identity`: the Identity service the server takes passes of; `beholder`: the network's Beholder, Infinity's if empty.
+pub fn open(library: &Path, folder: &Path, identity: &str, beholder: &str) -> Result<(), String> {
     let lib = Library::load(library).ok_or_else(|| format!("{}: not the Infinity SDK", library.display()))?;
     let cstr = |s: &str| CString::new(s).map_err(|_| format!("{s:?}: has a zero in it"));
     let (app, version) = (cstr(APP_KEY)?, cstr(env!("CARGO_PKG_VERSION"))?);
-    let (folder, identity) = (cstr(&folder.to_string_lossy())?, cstr(identity)?);
+    let (folder, identity, beholder) = (cstr(&folder.to_string_lossy())?, cstr(identity)?, cstr(beholder)?);
     let config = Config {
         size: size_of::<Config>() as u32,
         flags: 0,
@@ -149,7 +149,7 @@ pub fn open(library: &Path, folder: &Path, identity: &str) -> Result<(), String>
         version: version.as_ptr(),
         data_folder: folder.as_ptr(),
         identity: identity.as_ptr(),
-        beholder: std::ptr::null(),
+        beholder: if beholder.is_empty() { std::ptr::null() } else { beholder.as_ptr() },
         scores: std::ptr::null(),
         log: Some(log_line),
         user: std::ptr::null_mut(),
