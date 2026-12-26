@@ -3,9 +3,8 @@
 Online play for Diablo III Recomp (the PC build of the Switch version, game 2.7.7) on Windows and Linux: a mod that gives the game a working
 network, and the server it signs in to. Discord: https://discord.gg/ZQqmRuD4MJ
 
-> **In development.** Signing in with an Infinity account, friends, invites, the season files, and hosting and joining
-> public games work between two copies on one computer. Two computers, and players meeting across the internet, are not
-> tested yet. The Linux version is new; it runs on a Steam Deck.
+> **Beta.** Released for Windows and Linux, the Steam Deck too, with a server that is open to everybody. Signing in with an
+> Infinity account, friends, invites, seasons, and hosting and joining public games work. Something doesn't? Say so on Discord.
 
 ## What is here
 
@@ -39,7 +38,8 @@ To try the starter, the mod and a server without the game and without a window, 
 --example game` makes a stand-in for it (`rust/mod/examples/game.rs` says how to use it).
 
 Linux x86-64, with podman (in WSL too): `linux/build.sh` tests and builds the mod, the starter and the library in an Ubuntu 22.04
-container, into `rust/target/x86_64-unknown-linux-gnu/release`. They run on glibc 2.35 or newer. The
+container, into `rust/target/x86_64-unknown-linux-gnu/release`. They run on glibc 2.35 or newer; playing online needs a processor
+with AVX2, ADX, BMI and AES (Intel since 2015, AMD since 2017). The
 server is plain Rust: `cargo build --release -p diablo3mp-server` on either system.
 
 ## Run a server
@@ -118,7 +118,7 @@ them from your own game files, one per line (id, points, title, description, sep
 loads the mod (`D3_MOD`, `source/runtime/mod_api.h` there), which the original build does not. Keep the mod's files
 together: `diablo3mp.exe`, `diablo3mp_mod.dll` and `infinity.dll` are for Windows, `diablo3mp`, `libdiablo3mp_mod.so` and
 `libinfinity.so` for Linux. Once,
-to unpack your own game files and build the game (about 20 minutes, 21 GB):
+to unpack your own game files and build the game (about 20 minutes; keep 25 GB free):
 
     diablo3mp setup --install <folder> --game <base game NSP> --update <update 2.7.7 NSP> --keys <prod.keys> [--dlc <folder>]
 
@@ -146,8 +146,8 @@ work as they are; the `pin` in them is not read.
 None of these opens a window of its own: progress is printed, for a launcher to show. `play` ends with exit code 75 when the game
 has to be set up (again) first, such as after an update of Diablo III Recomp.
 
-Without a server or an account, or when the server does not answer, the game starts for playing offline. The mod's log is
-`diablo3mp.log` in the save folder (`data/save`).
+Without a server, when it does not answer, or when a file of the mod is missing, the game starts for playing offline: `play`
+prints why, and `game.log` in the save folder (`data/save`) begins with it. The mod's own log there is `diablo3mp.log`.
 
 `package.ps1` makes the zip a launcher installs, one for both systems.
 

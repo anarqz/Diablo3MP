@@ -24,6 +24,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true # (infinity-sdk: the library the mod loads)
+      - name: The App ID is a real one
+        if: github.ref_type == 'tag'
+        run: |
+          if ! grep -qE '^pub const APP_KEY: &str = "app_diablo3mp_[0-9a-f]{24}";$' rust/sdk/src/lib.rs; then
+            echo "rust/sdk/src/lib.rs: APP_KEY is not an App ID (app_diablo3mp_...): not for a release" >&2; exit 1
+          fi
       - run: bash linux/build.sh
       - uses: actions/upload-artifact@v4
         with:

@@ -13,7 +13,13 @@
 - The mod's folder has new files: infinity.dll (Linux: libinfinity.so), Infinity's library, and INFINITY-LICENSES.txt.
 - 0.6.0 and 0.3.2 play on the same servers, and 0.3.2 can still be put back: your settings and saves are the same for both.
   Update together with your friends: one with 0.3.2 can show as offline to one with 0.6.0.
+- When Infinity does not answer, the game waits for it once, for up to 10 seconds, and not again and again.
+- The game shows a friend as online only when they play on the same server as you, where you can join them. After a sign-out
+  the friends of the account before are gone from the list.
+- When a file of the mod is missing or damaged, as after an antivirus took it, the game starts for playing offline and says why.
 - Linux: the mod does not need OpenSSL any more.
+- Linux: playing online now needs a processor with AVX2, ADX, BMI and AES (Intel since 2015, AMD since 2017); on an older one
+  the game still starts, for playing offline.
 - For the Nintendo Switch: a patch for the Infinity app (nx-patch.zip), to play on the same servers.
 - `diablo3mp achievements` prints the names of the game's achievements from your own game files, for a server's Discord bot.
 - Server: Quick Match finds public games of players in other languages too, those in yours first.
