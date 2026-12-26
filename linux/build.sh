@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 podman build -q -t localhost/diablo3mp-build -f linux/Containerfile linux >/dev/null
 podman run --rm -v "$PWD:/src" -v diablo3mp-registry:/opt/cargo/registry -w /src/rust localhost/diablo3mp-build bash -euc '
     build="--release --target x86_64-unknown-linux-gnu -p diablo3mp-mod -p diablo3mp-starter"
-    cargo test $build
+    cargo test $build -p diablo3mp-sdk
     cargo build $build
     # Nothing under the Apache-2.0 alone in the mod, as the game is GPL-2.0 (src/graviola.rs): no OpenSSL, ring or aws-lc,
     # and no SHA-3 from graviola, looked for by the table all of it needs: in the mod, and in graviola itself to see that

@@ -642,6 +642,12 @@ pub fn bsd(req: &Req, resp: &mut Resp) {
     resp.put(4, &e.to_le_bytes());
 }
 
+/// Ends the connections to the server, as if it had gone.
+pub fn disconnect() {
+    let socks: Vec<Arc<Sock>> = TABLE.lock().unwrap().iter().flatten().filter(|s| s.tcp).cloned().collect();
+    socks.iter().for_each(|s| os::shut_down(s.raw(), 2));
+}
+
 /// Every 15 seconds, from each UDP socket that has talked to the server: a packet that keeps the way back open.
 fn keep_alive() {
     let packet = relay::keep_alive();
@@ -670,7 +676,7 @@ mod tests {
     fn begin(own_to: SocketAddrV4, fresh_to: SocketAddrV4) -> Sock {
         let none = String::new;
         let server = Ipv4Addr::new(203, 0, 113, 1);
-        crate::CONFIG.get_or_init(|| crate::Config { server, ca: none(), endpoint: none(), identity: none(), gamertag: none() });
+        crate::CONFIG.get_or_init(|| crate::Config { server, ca: none(), endpoint: none(), gamertag: none() });
         let s = Sock::new(true, true).unwrap();
         s.set_option(6, 1, &1u32.to_le_bytes());
         let _ = os::connect(s.raw(), own_to);

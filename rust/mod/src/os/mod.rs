@@ -13,6 +13,7 @@ pub mod errno {
     pub const E_OPNOTSUPP: i32 = 95;
     pub const E_AFNOSUPPORT: i32 = 97;
     pub const E_NETUNREACH: i32 = 101;
+    pub const E_SHUTDOWN: i32 = 108;
     pub const E_TIMEDOUT: i32 = 110;
     pub const E_CONNREFUSED: i32 = 111;
     pub const E_ALREADY: i32 = 114;

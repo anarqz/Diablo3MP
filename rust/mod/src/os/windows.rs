@@ -42,7 +42,7 @@ fn translate(e: i32) -> i32 {
         WSAENOBUFS => 105,
         WSAEISCONN => 106,
         WSAENOTCONN => 107,
-        WSAESHUTDOWN => 108,
+        WSAESHUTDOWN => E_SHUTDOWN,
         WSAETIMEDOUT => E_TIMEDOUT,
         WSAECONNREFUSED => 111,
         WSAEHOSTDOWN => 112,
@@ -100,7 +100,13 @@ pub fn close(s: Raw) {
 
 pub fn read(s: Raw, b: &mut [u8]) -> io::Result<usize> {
     let n = unsafe { ws::recv(s, b.as_mut_ptr(), length(b), 0) };
-    if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
+    match n {
+        0.. => Ok(n as usize),
+        _ => match io::Error::last_os_error() {
+            e if e.raw_os_error() == Some(WSAESHUTDOWN) => Ok(0), // (as on Linux: ended here)
+            e => Err(e),
+        },
+    }
 }
 
 pub fn write(s: Raw, b: &[u8]) -> io::Result<usize> {
@@ -132,6 +138,7 @@ pub fn receive(s: Raw, b: &mut [u8], peek: bool) -> Result<(i32, SocketAddrV4), 
         0.. => Ok((n, from_native(&a))),
         _ => match last_error() {
             E_MSGSIZE => Ok((length(b), from_native(&a))),
+            E_SHUTDOWN => Ok((0, from_native(&a))), // (as on Linux: ended here)
             e => Err(e),
         },
     }
@@ -185,19 +192,4 @@ pub fn poll(list: &[(Raw, i16)], ms: i32) -> Vec<i16> {
     unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, ms) };
     let known = [(POLLRDNORM, IN | RDNORM), (POLLWRNORM, OUT), (POLLERR, ERR), (POLLHUP, HUP), (POLLNVAL, NVAL)];
     fds.iter().map(|f| known.iter().filter(|(theirs, _)| f.revents & theirs != 0).fold(0, |all, (_, ours)| all | ours)).collect()
-}
-
-/// A library loaded while the game runs (infinity.rs); None when it is not there.
-pub fn library(path: &std::path::Path) -> Option<*mut std::ffi::c_void> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a zero-ended path; the library stays loaded for as long as the game runs.
-    let lib = unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) };
-    (!lib.is_null()).then_some(lib)
-}
-
-pub fn symbol(lib: *mut std::ffi::c_void, name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
-    // SAFETY: a library from `library`, and a zero-ended name.
-    let at = unsafe { windows_sys::Win32::System::LibraryLoader::GetProcAddress(lib, name.as_ptr().cast()) };
-    at.map(|f| f as *mut std::ffi::c_void)
 }

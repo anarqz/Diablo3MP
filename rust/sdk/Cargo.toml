@@ -1,0 +1,12 @@
+[package]
+name = "diablo3mp-sdk"
+description = "The Infinity SDK's library, loaded while a program runs. For the mod too, so GPL-2.0 compatible: nothing AGPL or GPL-3 here"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

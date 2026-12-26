@@ -68,7 +68,9 @@ fn manager(player: u64, req: &Req, resp: &mut Resp) {
             let n = if token.len() <= out.len() { token.len() } else { 0 };
             out[..n].copy_from_slice(&token.as_bytes()[..n]);
             resp.u32(0, n as u32);
-            log!("account: the game took its token ({n} bytes)");
+            if n > 0 {
+                log!("account: the game took its token ({n} bytes)");
+            }
         }
         c => log!("account: manager cmd {c} (ok)"),
     }

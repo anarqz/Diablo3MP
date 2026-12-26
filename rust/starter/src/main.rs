@@ -4,17 +4,21 @@
 //!
 //!   diablo3mp setup --install <folder> [--game <nsp> --update <nsp> --keys <prod.keys>] [--dlc <folder>]
 //!   diablo3mp play --install <folder> [--settings <file>] [--save <folder>]
+//!   diablo3mp sign-in --install <folder> [--gamertag <name>]    without a launcher: prints the page to open
+//!   diablo3mp sign-out --install <folder>    of such a sign-in
+//!   diablo3mp servers --install <folder>     the servers players can choose
 //!   diablo3mp achievements --install <folder>    (for a server's Discord bot: achievements.rs)
 //!
 //! setup: see setup.rs. play ends with the game, and with its exit code. The settings file (settings.ini next to this
 //! program if not given):
 //!   server    the Diablo3MP server, https://<host>:8460
-//!   identity  the Identity Provider the player's account is at
-//!   beholder  (optional) the network's Beholder, for its list of friends and rooms; Infinity's if not given
+//!   identity  (optional) the Identity Provider the player's account is at; Infinity's if not given
+//!   beholder  (optional) the network's Beholder, for its list of friends and servers; Infinity's if not given
 //!   pin_name  (optional) the player's gamertag, shown also offline
 //!   ca        (optional) the server's certificate authority; ca.pem next to the settings file if not given
-//! The player's account itself is the one the launcher signed in on this computer: the mod has it from the Infinity SDK
-//! (infinity.dll, on Linux libinfinity.so, next to the mod). Without a server or an answer from it, the game starts
+//! A launcher's INFINITY_IDENTITY and INFINITY_BEHOLDER count more than these two. The player's account itself is the one
+//! the launcher signed in on this computer, or of sign-in: the mod has it from the Infinity SDK (infinity.dll, on Linux
+//! libinfinity.so, next to the mod). Without a server or an answer from it, the game starts
 //! without the mod, for playing offline.
 //!
 //! No step opens a window: what a launcher shows comes from the lines printed here. play ends with exit code 75 when the
@@ -23,6 +27,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")] // (no console window; see os::console)
 
 mod achievements;
+mod network;
 mod os;
 mod setup;
 
@@ -30,7 +35,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::{absolute, Path};
+use std::path::{absolute, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -54,6 +59,15 @@ impl Settings {
     fn need(&self, key: &str) -> Result<&str, String> {
         self.get(key).ok_or_else(|| format!("the settings file has no {key}"))
     }
+}
+
+/// The network that the settings name, as the Infinity SDK reads it. What the launcher set already stays.
+fn network(settings: &Settings) -> Vec<(&'static str, OsString)> {
+    let named = [("INFINITY_IDENTITY", "identity"), ("INFINITY_BEHOLDER", "beholder")].into_iter();
+    named
+        .filter(|(name, _)| std::env::var_os(name).is_none_or(|v| v.is_empty()))
+        .filter_map(|(name, key)| Some((name, settings.get(key)?.trim_end_matches('/').into())))
+        .collect()
 }
 
 /// The server's own URL and its address.
@@ -94,7 +108,6 @@ impl Args {
 /// What the mod needs for playing online, or why it cannot be.
 fn online(file: &Path) -> Result<Vec<(&'static str, OsString)>, Box<dyn Error>> {
     let settings = Settings(std::fs::read_to_string(file).map_err(|e| format!("the settings file: {e}"))?);
-    let identity = settings.need("identity")?.trim_end_matches('/');
     let (endpoint, address) = server(settings.need("server")?)?;
     let ca = file.with_file_name(settings.get("ca").unwrap_or("ca.pem"));
     if !ca.exists() {
@@ -104,14 +117,29 @@ fn online(file: &Path) -> Result<Vec<(&'static str, OsString)>, Box<dyn Error>> 
     let mut tries = [1, 1, 2, 3, 3].into_iter().map(|s| TcpStream::connect_timeout(&(address, 8460).into(), Duration::from_secs(s)));
     let answer = tries.find(|r| !matches!(r, Err(e) if e.kind() == ErrorKind::TimedOut)).ok_or("the server does not answer")?;
     answer.map_err(|e| format!("the server does not answer: {e}"))?;
-    Ok(vec![
+    let mut given = vec![
         ("D3MP_SERVER", address.to_string().into()),
         ("D3MP_ENDPOINT", endpoint.into()),
         ("D3MP_CA", ca.into()),
-        ("D3MP_IDENTITY", identity.into()),
-        ("D3MP_BEHOLDER", settings.get("beholder").unwrap_or_default().trim_end_matches('/').into()),
         ("D3_MENU_ALL", "1".into()), // (the runtime hides the online menus)
-    ])
+    ];
+    given.extend(network(&settings));
+    Ok(given)
+}
+
+/// The settings file, and the save folder.
+fn files(args: &Args) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let install = absolute(args.path("install").ok_or("--install is missing")?)?;
+    let file = args.path("settings").map_or(Ok(std::env::current_exe()?.with_file_name("settings.ini")), absolute)?;
+    Ok((file, args.path("save").map_or(Ok(install.join("data").join("save")), absolute)?))
+}
+
+/// The save folder, for what asks the network from this program: on the network that the settings name.
+fn on_network(args: &Args) -> Result<PathBuf, Box<dyn Error>> {
+    let (file, save) = files(args)?;
+    let settings = Settings(std::fs::read_to_string(file).unwrap_or_default());
+    network(&settings).into_iter().for_each(|(name, value)| std::env::set_var(name, value));
+    Ok(save)
 }
 
 fn play(args: &Args) -> Result<i32, Box<dyn Error>> {
@@ -125,8 +153,7 @@ fn play(args: &Args) -> Result<i32, Box<dyn Error>> {
     let _ = std::fs::remove_dir_all(setup::keys_folder(&data));
     let program = std::env::current_exe()?;
     let module = program.with_file_name(os::MOD);
-    let file = args.path("settings").map_or(Ok(program.with_file_name("settings.ini")), absolute)?;
-    let save = args.path("save").map_or(Ok(data.join("save")), absolute)?;
+    let (file, save) = files(args)?;
     std::fs::create_dir_all(&save)?;
     let online = online(&file).inspect_err(|e| println!("playing offline: {e}")).ok();
     let sdk = program.with_file_name(os::INFINITY);
@@ -186,8 +213,14 @@ fn main() {
     let done = Args::read(list).map_err(Into::into).and_then(|args| match what.to_str() {
         Some("setup") => setup::run(&args).map(|()| 0),
         Some("play") => play(&args),
+        Some("sign-in") => {
+            let gamertag = args.path("gamertag").map(|n| n.to_string_lossy());
+            network::sign_in(&on_network(&args)?, gamertag.as_deref()).map(|()| 0)
+        }
+        Some("sign-out") => network::sign_out(&on_network(&args)?).map(|()| 0),
+        Some("servers") => network::servers(&on_network(&args)?).map(|()| 0),
         Some("achievements") => achievements::run(args.path("install").ok_or("achievements needs --install")?).map(|()| 0),
-        _ => Err("usage: diablo3mp setup|play|achievements --install <folder> ...".into()),
+        _ => Err("usage: diablo3mp setup|play|sign-in|sign-out|servers|achievements --install <folder> ...".into()),
     });
     std::process::exit(done.unwrap_or_else(|e| {
         println!("{e}");
@@ -198,6 +231,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_of_the_released_launcher() {
+        // (0.3.2's, with a key this version leaves alone)
+        let s = Settings("server = https://play.example:8460\nidentity = https://id.example/\npin_name = Ana\npin = d.1\n".into());
+        assert_eq!((s.get("pin_name"), s.need("server")), (Some("Ana"), Ok("https://play.example:8460")));
+        assert_eq!(network(&s), [("INFINITY_IDENTITY", "https://id.example".into())]);
+        assert_eq!(network(&Settings("identity=\nbeholder=\n".into())), []);
+    }
 
     #[test]
     fn options() {

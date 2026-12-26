@@ -4,8 +4,6 @@
 //!   D3MP_SERVER  the server's IPv4 address
 //!   D3MP_CA      the file with the certificate authority to trust
 //!   D3MP_ENDPOINT  the server's own URL, which identity tokens are made for
-//!   D3MP_IDENTITY  the Identity Provider's URL
-//!   D3MP_BEHOLDER  (optional) the network's Beholder URL; Infinity's if not given or empty
 //!   D3MP_INFINITY  the Infinity SDK's library (infinity.dll, libinfinity.so): the player's account, friends and passes
 //!   D3MP_DATA    a folder the SDK may keep its small key in
 //!   D3MP_NAME    (optional) the player's gamertag, until the SDK says it
@@ -13,6 +11,7 @@
 //!   D3MP_TRACE   (optional) also log the network calls
 //!   D3MP_RELAY   (optional) for testing: always (every other player through the server) or blocked (no direct
 //!                packets between players, so the switch to the server happens)
+//! Which network it is, the SDK reads itself: INFINITY_IDENTITY and INFINITY_BEHOLDER, or Infinity's own.
 //! Without D3MP_SERVER, nothing is changed.
 
 #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
@@ -42,7 +41,6 @@ pub struct Config {
     pub server: Ipv4Addr,
     pub ca: String,
     pub endpoint: String,
-    pub identity: String,
     /// Until the Infinity SDK says it ("" if nobody said one).
     pub gamertag: String,
 }
@@ -106,17 +104,15 @@ fn load(api: *const host::Api) -> Result<(), String> {
     let server: Ipv4Addr = server.parse().map_err(|_| "D3MP_SERVER is not an IPv4 address")?;
     let ca = var("D3MP_CA").ok_or("no D3MP_CA")?;
     let endpoint = var("D3MP_ENDPOINT").ok_or("no D3MP_ENDPOINT")?;
-    let identity = var("D3MP_IDENTITY").ok_or("no D3MP_IDENTITY")?;
     let library = var("D3MP_INFINITY").ok_or("no D3MP_INFINITY")?;
     let data = var("D3MP_DATA").ok_or("no D3MP_DATA")?;
     let gamertag = var("D3MP_NAME").unwrap_or_default();
-    let beholder = var("D3MP_BEHOLDER").unwrap_or_default();
+    let _ = CONFIG.set(Config { server, ca, endpoint, gamertag });
     // (no SDK, such as on a system too old for its library: the game plays offline, as without the mod)
-    if let Err(why) = infinity::open(library.as_ref(), data.as_ref(), &identity, &beholder) {
+    if let Err(why) = infinity::open(library.as_ref(), data.as_ref()) {
         log!("playing offline: {why}");
         return Ok(());
     }
-    let _ = CONFIG.set(Config { server, ca, endpoint, identity, gamertag });
     unsafe { host::install(api)? };
     log!("Diablo3MP {}: server {server}", env!("CARGO_PKG_VERSION"));
     Ok(())

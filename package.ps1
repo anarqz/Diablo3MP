@@ -16,6 +16,11 @@ $programs = [ordered]@{
     'infinity.dll' = "$target/release/infinity.dll"
     'libinfinity.so' = "$target/x86_64-unknown-linux-gnu/release/libinfinity.so"
 }
+# Any other TLS than these is under a licence that does not go with the GPL-2.0. The server and the tests build the same
+# file with ring inside: then build it again, as above (after cargo clean --release -p infinity in rust).
+foreach ($library in 'infinity.dll', 'libinfinity.so', 'diablo3mp_mod.dll', 'libdiablo3mp_mod.so') {
+    if ([Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($programs[$library])) -match '[/\\](ring|openssl|aws-lc-(rs|sys))-\d') { throw "$library has $($Matches[1]) inside" }
+}
 $info = [ordered]@{ id = 'diablo3mp'; name = 'Diablo3MP'; version = $version } | ConvertTo-Json -Compress
 $licences = "$target/INFINITY-LICENSES.txt"
 & "$PSScriptRoot/tools/sdk-licences.ps1" -Out $licences

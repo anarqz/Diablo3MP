@@ -59,11 +59,12 @@ fn watch() {
             // (the list is kept: a short break of the network is no reason to lose all friends)
             Err(e) if !failing => {
                 failing = true;
-                log!("friends: cannot ask the server: {e}");
+                log!("friends: none yet: {e}");
             }
             Err(_) => {}
         }
-        std::thread::sleep(EVERY);
+        // (soon again when the player is being signed in)
+        std::thread::sleep(if failing { Duration::from_secs(1) } else { EVERY });
     }
 }
 

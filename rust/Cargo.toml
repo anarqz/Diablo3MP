@@ -1,7 +1,7 @@
-# Diablo3MP: the DemonWare server (demonware, server) and the mod for Diablo3Recomp (mod, starter).
+# Diablo3MP: the DemonWare server (demonware, server) and the mod for Diablo3Recomp (mod, starter, sdk).
 [workspace]
 resolver = "2"
-members = ["demonware", "server", "mod", "starter"]
+members = ["demonware", "server", "mod", "starter", "sdk"]
 
 [workspace.package]
 version = "0.6.0"   # = VERSION

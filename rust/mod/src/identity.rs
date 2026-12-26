@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The player's Infinity account, from the Infinity SDK (infinity.rs): the gamertag, the account id, and the pass for
 //! the Diablo3MP server (an identity token made for its address, good for minutes), which the server checks.
+//!
+//! The game keeps the account it signed in with. When another one signs in on this computer, or the player signs out, its
+//! connections to the server end: the game then says that it lost the server, and signs in again as who is there now.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,10 +12,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::Value;
 
-use crate::{config, infinity, log};
+use crate::{config, infinity, log, sockets};
 
 #[derive(Debug)]
 pub struct Account {
+    /// The account at Infinity.
+    pub uid: String,
     /// The account id the game knows the player by: see account_id.
     pub id: u64,
     pub gamertag: String,
@@ -25,8 +30,9 @@ const WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(10);
 
 /// The last failure, and when: not asked again for a while.
-static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
-static SIGNED_IN: Mutex<bool> = Mutex::new(false);
+static FAILED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+/// The account (uid) the game plays as.
+static PLAYING: Mutex<Option<String>> = Mutex::new(None);
 
 /// 60 bits of Infinity's account id (32 hex digits) with the top bit set and room for the local players 2 to 4 next to
 /// it. The server makes the same number.
@@ -38,37 +44,67 @@ pub fn account_id(uid: &str) -> Option<u64> {
 /// The account in a pass, as the server reads it.
 fn read(token: &str) -> Option<Account> {
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?).ok()?;
-    Some(Account { id: account_id(claims["uid"].as_str()?)?, gamertag: claims["name"].as_str()?.into(), token: token.into() })
+    let (uid, gamertag) = (claims["uid"].as_str()?, claims["name"].as_str()?);
+    Some(Account { uid: uid.into(), id: account_id(uid)?, gamertag: gamertag.into(), token: token.into() })
 }
 
 fn sign_in() -> Result<Account, String> {
     let me = infinity::account().ok_or("no Infinity SDK")?;
-    if !me.signed_in() {
-        return Err("nobody is signed in to Infinity on this computer".into());
+    // (its id, and so its pass, comes a moment after the name: that is waited for)
+    if me.state != infinity::SIGNED_IN {
+        return Err(if me.message.is_empty() { "nobody is signed in to Infinity on this computer".into() } else { me.message });
     }
     let pass = infinity::server_pass(&config().endpoint, WAIT)?;
     read(&pass).ok_or_else(|| "the pass is not an identity token".into())
 }
 
+/// Whether `now` ends the play of the account `was`: another player, or nobody. (A short break of the network, or a pass
+/// that is refused, does not: the server decides about those who are on it.)
+fn ends(was: Option<&str>, now: &infinity::Account) -> bool {
+    was.is_some_and(|was| now.state == infinity::SIGNED_OUT || now.signed_in() && now.uid != was)
+}
+
+fn end() {
+    log!("identity: another account than the one playing: the connections to the server end");
+    *PLAYING.lock().unwrap() = None;
+    infinity::playing_on(None);
+    sockets::disconnect();
+}
+
+/// The SDK says so when somebody signs in or out.
+pub fn changed(now: &infinity::Account) {
+    *FAILED.lock().unwrap() = None;
+    let was = PLAYING.lock().unwrap().clone();
+    if ends(was.as_deref(), now) {
+        end();
+    }
+}
+
 /// The signed-in account, with a pass that is good now. Blocks while there is none yet (the SDK renews it by itself).
 pub fn account() -> Option<Arc<Account>> {
-    if FAILED.lock().unwrap().is_some_and(|at| at.elapsed() < RETRY) {
+    if FAILED.lock().unwrap().as_ref().is_some_and(|(at, _)| at.elapsed() < RETRY) {
         return None;
     }
     match sign_in() {
         Ok(a) => {
-            let mut was = SIGNED_IN.lock().unwrap();
-            if !*was {
-                log!("identity: signed in as {}", a.gamertag);
-                infinity::playing_on(&config().endpoint);
-                *was = true;
-            }
             *FAILED.lock().unwrap() = None;
+            let was = PLAYING.lock().unwrap().clone();
+            if was.as_ref() != Some(&a.uid) {
+                if was.is_some() {
+                    end(); // (before the SDK's own word of it)
+                }
+                log!("identity: signed in as {}", a.gamertag);
+                *PLAYING.lock().unwrap() = Some(a.uid.clone());
+                infinity::playing_on(Some(&config().endpoint));
+            }
             Some(Arc::new(a))
         }
         Err(e) => {
-            log!("identity: {e}");
-            *FAILED.lock().unwrap() = Some(Instant::now());
+            let mut failed = FAILED.lock().unwrap();
+            if failed.as_ref().is_none_or(|(_, last)| *last != e) {
+                log!("identity: {e}");
+            }
+            *failed = Some((Instant::now(), e));
             None
         }
     }
@@ -96,5 +132,14 @@ mod tests {
         let a = read(&format!("nplnid1.{}.sig", URL_SAFE_NO_PAD.encode(claims))).unwrap();
         assert_eq!((a.gamertag.as_str(), a.id), ("Ana", 0x0812_3456_789a_bcd8));
         assert!(read("x").is_none());
+    }
+
+    #[test]
+    fn only_another_player_ends_the_play() {
+        let of = |state, uid: &str| infinity::Account { state, uid: uid.into(), ..Default::default() };
+        assert!(ends(Some("a"), &of(infinity::SIGNED_IN, "b")) && ends(Some("a"), &of(infinity::SIGNED_OUT, "")));
+        assert!(!ends(Some("a"), &of(infinity::SIGNED_IN, "a")) && !ends(None, &of(infinity::SIGNED_IN, "b")));
+        // (its id comes a moment after the name)
+        assert!(!ends(Some("a"), &of(infinity::SIGNED_IN, "")) && !ends(Some("a"), &of(diablo3mp_sdk::HELD, "a")));
     }
 }

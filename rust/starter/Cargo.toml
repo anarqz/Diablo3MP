@@ -10,6 +10,7 @@ name = "diablo3mp"
 path = "src/main.rs"
 
 [dependencies]
+diablo3mp-sdk = { path = "../sdk" }
 # Reads the game's archives (achievements)
 flate2 = "1"
 
