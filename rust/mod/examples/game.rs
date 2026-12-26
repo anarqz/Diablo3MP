@@ -188,7 +188,11 @@ impl Game {
 
     fn token(&self) -> String {
         let mut out = vec![0; 0x2000];
+        let asked = Instant::now();
         let n = self.account.ask(3, &[], &[], &mut [&mut out]).u32(0) as usize;
+        if asked.elapsed() > Duration::from_millis(200) {
+            println!("       the token took {:.1} s", asked.elapsed().as_secs_f64());
+        }
         String::from_utf8(out[..n].to_vec()).unwrap()
     }
 
@@ -239,7 +243,10 @@ fn main() {
     }
     let begun = Instant::now();
     let say = |what: String| println!("{:6.2} {what}", begun.elapsed().as_secs_f64());
-    let Some(module) = std::env::var_os("D3_MOD") else { return say("no mod: offline".into()) };
+    let Some(module) = std::env::var_os("D3_MOD") else {
+        let menus = if std::env::var_os("D3_MENU_ALL").is_some() { "shown" } else { "hidden" };
+        return say(format!("no mod: offline, the online menus {menus}"));
+    };
     let api = Api {
         version: 1,
         size: size_of::<Api>() as u32,
@@ -292,6 +299,11 @@ fn main() {
                 say(now.clone());
                 told = now;
             }
+        }
+        let asked = Instant::now();
+        game.id();
+        if asked.elapsed() > Duration::from_millis(200) {
+            println!("       the account's number took {:.1} s", asked.elapsed().as_secs_f64());
         }
         if let Some(fd) = lobby {
             let mut b = [0; 64];

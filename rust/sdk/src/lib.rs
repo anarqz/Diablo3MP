@@ -108,6 +108,8 @@ struct Library {
     sign_out: unsafe extern "C" fn(*mut c_void) -> c_int,
     friends: unsafe extern "C" fn(*mut c_void, *mut RawFriend, u32) -> c_int,
     browse: unsafe extern "C" fn(*mut c_void) -> c_int,
+    join: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
+    leave: unsafe extern "C" fn(*mut c_void) -> c_int,
     listings: unsafe extern "C" fn(*mut c_void, *mut RawListing, u32) -> c_int,
     server_pass: unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_char, u32) -> c_int,
     playing_on: unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int,
@@ -135,6 +137,8 @@ impl Library {
                 sign_out: function(lib, c"infinity_sign_out")?,
                 friends: function(lib, c"infinity_friends")?,
                 browse: function(lib, c"infinity_browse")?,
+                join: function(lib, c"infinity_join")?,
+                leave: function(lib, c"infinity_leave")?,
                 listings: function(lib, c"infinity_listings")?,
                 server_pass: function(lib, c"infinity_server_pass")?,
                 playing_on: function(lib, c"infinity_playing_on")?,
@@ -146,9 +150,17 @@ impl Library {
 #[cfg(windows)]
 fn library(path: &Path) -> Option<*mut c_void> {
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // (a damaged file is no reason for a window of Windows' own)
     // SAFETY: a zero-ended path; the library stays loaded for as long as the program runs.
-    let lib = unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr()) };
+    let lib = unsafe {
+        let mut was = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mut was);
+        let lib = windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide.as_ptr());
+        SetThreadErrorMode(was, std::ptr::null_mut());
+        lib
+    };
     (!lib.is_null()).then_some(lib)
 }
 
@@ -233,6 +245,8 @@ fn event(e: &RawEvent) -> Event {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Account {
     pub state: u32,
+    /// Infinity has answered. False too for a moment after the start.
+    pub online: bool,
     pub name: String,
     /// The account's id at Infinity: 32 hex digits. A moment after the name.
     pub uid: String,
@@ -253,8 +267,8 @@ impl Account {
 pub struct Friend {
     pub uid: String,
     pub name: String,
-    /// Plays Diablo3MP where the player can follow: on a server.
-    pub here: bool,
+    /// Plays Diablo3MP where the player can follow: what Sdk::place takes. "": does not.
+    pub join: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -281,6 +295,11 @@ impl Drop for Sdk {
         // SAFETY: open since `open`, and closed only here.
         unsafe { (self.lib.close)(self.inf) }
     }
+}
+
+/// Whether the library is there and can be loaded: without it nothing here works.
+pub fn loads(path: &Path) -> bool {
+    Library::load(path).is_some()
 }
 
 impl Sdk {
@@ -325,7 +344,7 @@ impl Sdk {
             return Account::default();
         }
         let [name, uid, url, code, message] = [&a.name[..], &a.id, &a.url, &a.code, &a.message].map(text);
-        Account { state: a.state, name, uid, url, code, message }
+        Account { state: a.state, online: a.online != 0, name, uid, url, code, message }
     }
 
     /// Starts signing in to this game: Account then has a page and a code. Nothing here opens a browser.
@@ -351,13 +370,34 @@ impl Sdk {
         // SAFETY: room for list.len() friends, each with its size.
         let n = unsafe { (self.lib.friends)(self.inf, list.as_mut_ptr(), list.len() as u32) };
         let n = usize::try_from(n).ok()?.min(list.len());
+        let join = |f: &RawFriend| if f.state == FRIEND_PLAYING && f.joinable != 0 { text(&f.join) } else { String::new() };
         Some(
             list[..n]
                 .iter()
                 .filter(|f| f.state <= FRIEND_PLAYING) // (not those who were asked, or who ask)
-                .map(|f| Friend { uid: text(&f.id), name: text(&f.name), here: f.state == FRIEND_PLAYING && f.joinable != 0 })
+                .map(|f| Friend { uid: text(&f.id), name: text(&f.name), join: join(f) })
                 .collect(),
         )
+    }
+
+    /// The address of the server that a friend plays on. infinity.h tells it only as the event that follows infinity_join, at
+    /// once and without the network, so nobody else may poll meanwhile; `other` takes the events that come before it.
+    pub fn place(&self, friend: &Friend, mut other: impl FnMut(Event)) -> Option<String> {
+        let join = zero_ended(&friend.join).ok().filter(|j| !j.is_empty())?;
+        // SAFETY: a zero-ended text.
+        if unsafe { (self.lib.join)(self.inf, join.as_ptr()) } != OK {
+            return None;
+        }
+        while let Some(e) = self.poll() {
+            match e {
+                Event::Play(address) => return Some(address),
+                e => other(e),
+            }
+        }
+        // (a player's own room, which this game does not have)
+        // SAFETY: open.
+        unsafe { (self.lib.leave)(self.inf) };
+        None
     }
 
     /// Asks for the list of servers: Event::Listings when it is there.

@@ -5,6 +5,7 @@
 //! The game keeps the account it signed in with. When another one signs in on this computer, or the player signs out, its
 //! connections to the server end: the game then says that it lost the server, and signs in again as who is there now.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,12 +26,17 @@ pub struct Account {
     pub token: String,
 }
 
-/// How long the game may wait for a pass when there is none yet.
+/// How long the game may wait for a pass when there is none yet: once. The game asks on a thread of its own, so while Infinity
+/// does not answer, every call after that gets its answer at once.
 const WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(10);
 
-/// The last failure, and when: not asked again for a while.
+/// One asks at a time: the others then have its answer.
+static ASKING: Mutex<()> = Mutex::new(());
+/// The last failure, and when: not asked again for a while, unless something changed.
 static FAILED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+/// The game has waited, in vain.
+static WAITED: AtomicBool = AtomicBool::new(false);
 /// The account (uid) the game plays as.
 static PLAYING: Mutex<Option<String>> = Mutex::new(None);
 
@@ -48,13 +54,13 @@ fn read(token: &str) -> Option<Account> {
     Some(Account { uid: uid.into(), id: account_id(uid)?, gamertag: gamertag.into(), token: token.into() })
 }
 
-fn sign_in() -> Result<Account, String> {
+fn sign_in(wait: Duration) -> Result<Account, String> {
     let me = infinity::account().ok_or("no Infinity SDK")?;
     // (its id, and so its pass, comes a moment after the name: that is waited for)
     if me.state != infinity::SIGNED_IN {
         return Err(if me.message.is_empty() { "nobody is signed in to Infinity on this computer".into() } else { me.message });
     }
-    let pass = infinity::server_pass(&config().endpoint, WAIT)?;
+    let pass = infinity::server_pass(&config().endpoint, wait)?;
     read(&pass).ok_or_else(|| "the pass is not an identity token".into())
 }
 
@@ -65,28 +71,44 @@ fn ends(was: Option<&str>, now: &infinity::Account) -> bool {
 }
 
 fn end() {
-    log!("identity: another account than the one playing: the connections to the server end");
+    log!("identity: the account that plays is not signed in here any more: the connections to the server end");
     *PLAYING.lock().unwrap() = None;
     infinity::playing_on(None);
     sockets::disconnect();
 }
 
-/// The SDK says so when somebody signs in or out.
-pub fn changed(now: &infinity::Account) {
+/// There is a pass now.
+pub fn again() {
     *FAILED.lock().unwrap() = None;
+}
+
+/// The SDK says so when somebody signs in or out, and when Infinity answers.
+pub fn changed(now: &infinity::Account) {
+    again();
+    if now.online {
+        WAITED.store(false, Relaxed);
+    }
     let was = PLAYING.lock().unwrap().clone();
     if ends(was.as_deref(), now) {
         end();
     }
 }
 
-/// The signed-in account, with a pass that is good now. Blocks while there is none yet (the SDK renews it by itself).
+/// The number the game knows the player by, which needs no pass. None: nobody is signed in, or it is not known yet.
+pub fn id() -> Option<u64> {
+    let known = infinity::account().filter(|a| a.signed_in()).and_then(|a| account_id(&a.uid));
+    known.or_else(|| account().map(|a| a.id))
+}
+
+/// The signed-in account, with a pass that is good now (the SDK renews it by itself). See WAIT.
 pub fn account() -> Option<Arc<Account>> {
+    let _one = ASKING.lock().unwrap();
     if FAILED.lock().unwrap().as_ref().is_some_and(|(at, _)| at.elapsed() < RETRY) {
         return None;
     }
-    match sign_in() {
+    match sign_in(if WAITED.load(Relaxed) { Duration::ZERO } else { WAIT }) {
         Ok(a) => {
+            WAITED.store(false, Relaxed);
             *FAILED.lock().unwrap() = None;
             let was = PLAYING.lock().unwrap().clone();
             if was.as_ref() != Some(&a.uid) {
@@ -100,6 +122,7 @@ pub fn account() -> Option<Arc<Account>> {
             Some(Arc::new(a))
         }
         Err(e) => {
+            WAITED.store(true, Relaxed);
             let mut failed = FAILED.lock().unwrap();
             if failed.as_ref().is_none_or(|(_, last)| *last != e) {
                 log!("identity: {e}");

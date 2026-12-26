@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! friend:u: the player's Infinity friends, from the Infinity SDK (infinity.rs). Looked at every few seconds; the game
-//! is told when something changed. Online, for the game, is playing Diablo3MP where the player can follow: on a
-//! server, which each player's mod tells the SDK (identity.rs, infinity::playing_on).
+//! is told when something changed. Online, for the game, is playing Diablo3MP on the same server, where the game can reach
+//! them: each player's mod tells the SDK where it plays (identity.rs, infinity::playing_on).
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::host::{self, Req, Resp};
 use crate::{identity, infinity, log, sockets};
@@ -29,32 +29,46 @@ static VERSION: AtomicU64 = AtomicU64::new(0);
 
 /// The SDK's friends as the game knows them: by the same account id as the server's (identity::account_id). One whose
 /// account the SDK does not know yet is left out until it does.
-fn from_sdk(list: Vec<infinity::Friend>) -> Vec<Friend> {
+fn from_sdk(list: Vec<(infinity::Friend, bool)>) -> Vec<Friend> {
     list.into_iter()
-        .filter_map(|f| Some(Friend { id: identity::account_id(&f.uid)?, online: f.here, name: f.name }))
+        .filter_map(|(f, here)| Some(Friend { id: identity::account_id(&f.uid)?, online: here, name: f.name }))
         .collect()
 }
 
-fn ask() -> Result<Vec<Friend>, String> {
-    let signed_in = infinity::account().is_some_and(|a| a.signed_in());
-    if !signed_in {
+fn ask(me: &infinity::Account) -> Result<Vec<Friend>, String> {
+    if !me.signed_in() {
         return Err("not signed in".into());
     }
     infinity::friends().map(from_sdk).ok_or_else(|| "no Infinity SDK".into())
 }
 
+/// Whether the list of `owner` (a gamertag) goes: they signed out, or somebody else is here.
+fn gone(owner: &str, me: &infinity::Account) -> bool {
+    !owner.is_empty() && (me.state == infinity::SIGNED_OUT || me.name != owner)
+}
+
+fn show(now: Vec<Friend>) {
+    let mut friends = FRIENDS.lock().unwrap();
+    if *friends != now {
+        log!("friends: {} ({} on this server)", now.len(), now.iter().filter(|f| f.online).count());
+        *friends = now;
+        VERSION.fetch_add(1, Relaxed);
+    }
+}
+
 fn watch() {
-    let mut failing = false;
+    let (mut failing, mut owner) = (false, String::new());
     while !host::stopping() {
-        match ask() {
+        let me = infinity::account().unwrap_or_default();
+        if gone(&owner, &me) {
+            owner.clear();
+            show(Vec::new());
+        }
+        match ask(&me) {
             Ok(now) => {
                 failing = false;
-                let mut friends = FRIENDS.lock().unwrap();
-                if *friends != now {
-                    log!("friends: {} ({} online)", now.len(), now.iter().filter(|f| f.online).count());
-                    *friends = now;
-                    VERSION.fetch_add(1, Relaxed);
-                }
+                owner = me.name;
+                show(now);
             }
             // (the list is kept: a short break of the network is no reason to lose all friends)
             Err(e) if !failing => {
@@ -63,8 +77,11 @@ fn watch() {
             }
             Err(_) => {}
         }
-        // (soon again when the player is being signed in)
-        std::thread::sleep(if failing { Duration::from_secs(1) } else { EVERY });
+        // (soon again when the player is being signed in, or another one is here)
+        let next = Instant::now() + if failing { Duration::from_secs(1) } else { EVERY };
+        while Instant::now() < next && !host::stopping() && !infinity::account().is_some_and(|me| gone(&owner, &me)) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 }
 
@@ -178,8 +195,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whose_list() {
+        let me = |state, name: &str| infinity::Account { state, name: name.into(), ..Default::default() };
+        assert!(gone("Ann", &me(infinity::SIGNED_OUT, "")) && gone("Ann", &me(infinity::SIGNED_IN, "Bob")));
+        // (a break of the network is no reason, and nobody's list cannot go)
+        assert!(!gone("Ann", &me(infinity::SIGNED_IN, "Ann")) && !gone("", &me(infinity::SIGNED_OUT, "")));
+    }
+
+    #[test]
     fn friend_records() {
-        let sdk = |uid: &str, name: &str, here| infinity::Friend { uid: uid.into(), name: name.into(), here };
+        let sdk = |uid: &str, name: &str, here| (infinity::Friend { uid: uid.into(), name: name.into(), join: String::new() }, here);
         let list = from_sdk(vec![
             sdk("0000000000000ff00000000000000000", "Deckard Cain", true),
             sdk("00000000000010000000000000000000", "Leah", false),

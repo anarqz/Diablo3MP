@@ -56,7 +56,7 @@ fn nickname(player: u64) -> [u8; 32] {
 
 fn manager(player: u64, req: &Req, resp: &mut Resp) {
     // (not signed in: a number that is nobody's)
-    let id = || identity::account().map_or(1 << 59, |a| a.id) + player;
+    let id = || identity::id().unwrap_or(1 << 59) + player;
     match req.cmd {
         0 => {}                              // CheckAvailability
         1 => resp.put(0, &id().to_le_bytes()), // GetAccountId
