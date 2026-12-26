@@ -10,10 +10,14 @@
 //! to another name, it can take the tokens for both:
 //!   D3MP_ALSO_AT   other names or addresses players reach it on, separated by commas (tokens for https://<it>:8460)
 //!
-//! A server open to the internet can be listed for players' launchers, by these in its environment:
+//! A server open to the internet can be listed for players, by these in its environment:
 //!   D3MP_BEHOLDER  the Beholder's URL
 //!   D3MP_NAME      the server's name there
-//!   D3MP_REGION    (optional) its region, such as sa-east
+//!   D3MP_REGION    (optional) its region, such as sa-east: letters, digits and dashes
+//! It signs that with a key it makes for itself, infinity.key in the data folder (or that in a beholder.key from before
+//! 0.6), which does for a server that players run. The game's own servers have the app's secret instead:
+//!   D3MP_SECRET_FILE  a file with the secret (secret_diablo3mp_...) and nothing else, or
+//!   D3MP_SECRET       the secret itself
 //!
 //! A status page on the same machine can ask who plays with whom (GET /seat/v1/lobbies), by these:
 //!   D3MP_STATS_PORT        the port, on 127.0.0.1 only
@@ -24,8 +28,7 @@
 //!
 //! export prints what a website shows (leaderboards and heroes) as JSON, also while the server runs.
 
-mod announce;
-mod identity;
+mod network;
 mod status;
 
 use std::collections::HashMap;
@@ -38,7 +41,7 @@ use demonware::flood::{Kind, Mode, Who};
 use demonware::lobby::Lobby;
 use demonware::store::Store;
 use demonware::{auth, export, log, nat, seasons};
-use identity::Identity;
+use network::{Listing, Network};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
@@ -192,19 +195,19 @@ fn too_many(why: String) -> Refused {
     ("429 Too Many Requests", why)
 }
 
-/// The friends of a player, for the mod.
-async fn friends(token: &str, ip: IpAddr, lobby: &Lobby, identity: Arc<Identity>) -> Result<String, Refused> {
+/// The friends of a player, for mods from before 0.6 (later ones have them from the Infinity SDK).
+async fn friends(token: &str, ip: IpAddr, lobby: &Lobby, network: Arc<Network>) -> Result<String, Refused> {
     let proven = match auth::carried(token) {
         Some(who) => {
-            let (i, w) = (identity.clone(), who.clone());
-            tokio::task::spawn_blocking(move || i.player(&w)).await.map_err(forbidden)?.map(|p| (who, p))
+            let (n, w) = (network.clone(), who.clone());
+            tokio::task::spawn_blocking(move || n.player(&w)).await.map_err(forbidden)?.map(|p| (who, p))
         }
         None => Err("no identity token".into()),
     };
     match proven {
         Ok((who, player)) => {
             lobby.count(&player, ip, Kind::Friends).map_err(|(why, _)| too_many(why))?;
-            let list = tokio::task::spawn_blocking(move || identity.friends(&who)).await.map_err(forbidden)?;
+            let list = tokio::task::spawn_blocking(move || network.friends(&who)).await.map_err(forbidden)?;
             Ok(lobby.friends(&list.map_err(forbidden)?))
         }
         Err(why) => {
@@ -214,11 +217,11 @@ async fn friends(token: &str, ip: IpAddr, lobby: &Lobby, identity: Arc<Identity>
     }
 }
 
-async fn admit(body: &[u8], ip: IpAddr, lobby: &Lobby, identity: Arc<Identity>) -> Result<String, Refused> {
+async fn admit(body: &[u8], ip: IpAddr, lobby: &Lobby, network: Arc<Network>) -> Result<String, Refused> {
     lobby.count_address(Who::Address(ip), ip, Kind::SignIn).map_err(too_many)?;
     let r = auth::parse(body).map_err(forbidden)?;
     let who = auth::carried(&r.token).ok_or_else(|| forbidden("no identity token"))?;
-    let p = tokio::task::spawn_blocking(move || identity.player(&who)).await.map_err(forbidden)?.map_err(forbidden)?;
+    let p = tokio::task::spawn_blocking(move || network.player(&who)).await.map_err(forbidden)?.map_err(forbidden)?;
     if let Some(why) = lobby.flood.timed_out(Who::Player(p.id)) {
         return Err(too_many(format!("{}: {why}", p.name)));
     }
@@ -226,7 +229,7 @@ async fn admit(body: &[u8], ip: IpAddr, lobby: &Lobby, identity: Arc<Identity>) 
     Ok(auth::admit(&r, p, &lobby.tickets).ok_or_else(|| forbidden("too many players"))?)
 }
 
-async fn sign_in(stream: TcpStream, ip: IpAddr, tls: TlsAcceptor, lobby: &Lobby, identity: Arc<Identity>) -> Result<(), Error> {
+async fn sign_in(stream: TcpStream, ip: IpAddr, tls: TlsAcceptor, lobby: &Lobby, network: Arc<Network>) -> Result<(), Error> {
     let mut s = match tls.accept(stream).await {
         Ok(s) => s,
         // (a launcher or starter only looked whether the server is there)
@@ -235,8 +238,8 @@ async fn sign_in(stream: TcpStream, ip: IpAddr, tls: TlsAcceptor, lobby: &Lobby,
     };
     let (what, token, body) = request(&mut s).await?;
     let (part, reply) = match what.as_str() {
-        "GET /friends" => ("friends", friends(&token, ip, lobby, identity).await),
-        "POST /auth/" => ("sign-in", admit(&body, ip, lobby, identity).await),
+        "GET /friends" => ("friends", friends(&token, ip, lobby, network).await),
+        "POST /auth/" => ("sign-in", admit(&body, ip, lobby, network).await),
         _ => {
             let counted = lobby.count_address(Who::Address(ip), ip, Kind::OtherHttp).map_err(too_many);
             ("sign-in", counted.and(Err(("404 Not Found", format!("{what:?} not served")))))
@@ -334,13 +337,14 @@ async fn main() -> Result<(), Error> {
     let lobbies = TcpListener::bind((bind, LOBBY_PORT)).await?;
     let udp = UdpSocket::bind((bind, LOBBY_PORT)).await?;
     let endpoint = format!("https://{host}:{AUTH_PORT}");
-    let listing = if only_local { None } else { announce::Listing::from_environment(Path::new(&data), &endpoint, &url)? };
+    let listing = if only_local { None } else { Listing::from_environment() };
     let status = match status::Status::from_environment()? {
         Some(s) => Some((s.listen().await?, Arc::new(s))),
         None => None,
     };
     let also = std::env::var("D3MP_ALSO_AT").unwrap_or_default();
-    let identity = Arc::new(Identity::new(&url, endpoints(&endpoint, &also)));
+    let network = Network::open(Path::new(&data), &url, &endpoints(&endpoint, &also), listing, &network::secret()?)?;
+    let network = Arc::new(network);
     log!("Built on NobodyPlaysLonelyNow by anarqz, https://github.com/InfinityMP/NobodyPlaysLonelyNow");
     let who = if only_local { "local players only" } else { "open to the internet" };
     log!("Diablo3MP server {} on {host} ({ip}): sign-in {AUTH_PORT}, lobby {LOBBY_PORT}, {who}", env!("CARGO_PKG_VERSION"));
@@ -354,12 +358,8 @@ async fn main() -> Result<(), Error> {
         }
     });
 
-    let (i, l) = (identity.clone(), lobby.clone());
-    std::thread::spawn(move || i.watch(&l));
-    if let Some(listing) = listing {
-        let l = lobby.clone();
-        std::thread::spawn(move || listing.keep(&l));
-    }
+    let (n, l) = (network.clone(), lobby.clone());
+    std::thread::spawn(move || n.watch(&l));
     if let Some((listener, s)) = status {
         log!("lobby list: {} for this machine", listener.local_addr()?);
         tokio::spawn(s.serve(listener, lobby.clone()));
@@ -371,10 +371,10 @@ async fn main() -> Result<(), Error> {
             r = sign_ins.accept() => {
                 let Ok((s, from)) = r else { continue };
                 let Some(counted) = open.enter(from.ip()).filter(|_| !only_local || local(from.ip())) else { continue };
-                let (tls, lobby, identity) = (tls.clone(), lobby.clone(), identity.clone());
+                let (tls, lobby, network) = (tls.clone(), lobby.clone(), network.clone());
                 tokio::spawn(async move {
                     let _counted = counted;
-                    match tokio::time::timeout(Duration::from_secs(20), sign_in(s, from.ip(), tls, &lobby, identity)).await {
+                    match tokio::time::timeout(Duration::from_secs(20), sign_in(s, from.ip(), tls, &lobby, network)).await {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => log!("sign-in: {e}"),
                         Err(_) => log!("sign-in: took too long"),

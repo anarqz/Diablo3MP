@@ -8,7 +8,8 @@ pub const SIZE: usize = 128;
 /// In front, it tells the game that the ticket is not encrypted.
 const MAGIC: [u8; 4] = 0xEFBD_ADDEu32.to_le_bytes();
 pub const TITLE: u32 = 5745;
-const TTL: Duration = Duration::from_secs(12 * 3600);
+/// How long one is good.
+pub const TTL: Duration = Duration::from_secs(12 * 3600);
 const MAX_LIVE: usize = 20_000;
 
 #[derive(Clone, Debug, PartialEq)]

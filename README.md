@@ -47,13 +47,18 @@ the server's own, keep them private.
 | TCP 8461 | lobby |
 | UDP 8461 | NAT check, and introducing players to each other |
 
-Players are Infinity accounts: the server takes a player's gamertag and friends only from the Identity Provider, by a
-token made for `https://<address or name>:8460`. Accounts that are banned or deleted are disconnected.
+Players are Infinity accounts: the server takes a player's gamertag only from the Identity Provider, by a pass made for
+`https://<address or name>:8460` and for this game (passes of mods before 0.6 name no game, and are good too). Accounts
+that are banned or deleted are disconnected. The Infinity SDK (`infinity-sdk`) does this, and the listing below; it keeps
+the provider's public keys in the data folder, so players also get in while the provider is down.
 
 Games are hosted by the players themselves, over UDP 3074 (another port if it is taken).
 
 To list a server that is open to the internet at a Beholder, set `D3MP_BEHOLDER` (its URL), `D3MP_NAME` and, if you like,
-`D3MP_REGION` in the server's environment.
+`D3MP_REGION` in the server's environment. The server signs its listing with a key of its own, which it makes in the data
+folder (`infinity.key`; a server from before 0.6 goes on with the one in its `beholder.key`). The game's own servers have
+the secret of the app at Infinity instead: in a file that only the server may read, named by `D3MP_SECRET_FILE`, or in
+`D3MP_SECRET`. Never put it in the code or on the command line.
 
 A player who keeps flooding the server with requests (over 10 a second, after 300 at once, for 30 seconds) is written to
 its log. With `D3MP_FLOOD=enforce` in its environment the server also refuses what is too much and kicks the player, for

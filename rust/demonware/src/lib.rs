@@ -2,7 +2,7 @@
 //! (https://github.com/openpak/demonware, AGPL-3.0). See NOTICE.md.
 
 pub mod auth;
-mod channel;
+pub mod channel;
 pub mod export;
 mod files;
 pub mod flood;
@@ -14,7 +14,7 @@ pub mod seasons;
 mod stats;
 pub mod store;
 pub mod ticket;
-mod wire;
+pub mod wire;
 
 /// A line of the log, with the time (UTC).
 #[macro_export]
