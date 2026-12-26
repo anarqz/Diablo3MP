@@ -18,8 +18,8 @@
 //!   ca        (optional) the server's certificate authority; ca.pem next to the settings file if not given
 //! A launcher's INFINITY_IDENTITY and INFINITY_BEHOLDER count more than these two. The player's account itself is the one
 //! the launcher signed in on this computer, or of sign-in: the mod has it from the Infinity SDK (infinity.dll, on Linux
-//! libinfinity.so, next to the mod). Without a server or an answer from it, the game starts
-//! without the mod, for playing offline.
+//! libinfinity.so, next to the mod). Without one of these files, a server or an answer from it, the game starts without the
+//! mod, for playing offline, and why is printed and in game.log in the save folder.
 //!
 //! No step opens a window: what a launcher shows comes from the lines printed here. play ends with exit code 75 when the
 //! game has to be set up (again) first, such as after an update.
@@ -33,7 +33,7 @@ mod setup;
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{absolute, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -105,6 +105,32 @@ impl Args {
     }
 }
 
+/// Whether the processor has what the encryption of the Linux build needs (rust/mod/src/graviola.rs).
+#[cfg(target_os = "linux")]
+fn encrypts() -> bool {
+    is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("adx")
+        && is_x86_feature_detected!("bmi1")
+        && is_x86_feature_detected!("aes")
+        && is_x86_feature_detected!("pclmulqdq")
+}
+
+/// Err: a file that playing online needs is missing or damaged, as when an antivirus took it.
+fn whole(module: &Path, sdk: &Path) -> Result<(), Box<dyn Error>> {
+    let name = |f: &Path| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if let Some(gone) = [module, sdk].into_iter().find(|f| !f.exists()) {
+        return Err(format!("{} is missing next to this program. Install Diablo3MP again, and see that no antivirus takes it away.", name(gone)).into());
+    }
+    #[cfg(target_os = "linux")]
+    if !encrypts() {
+        return Err("this processor is too old for playing online on Linux: it needs AVX2, ADX, BMI and AES.".into());
+    }
+    if !diablo3mp_sdk::loads(sdk) {
+        return Err(format!("{} cannot be loaded. Install Diablo3MP again; this system may also be too old for it.", name(sdk)).into());
+    }
+    Ok(())
+}
+
 /// What the mod needs for playing online, or why it cannot be.
 fn online(file: &Path) -> Result<Vec<(&'static str, OsString)>, Box<dyn Error>> {
     let settings = Settings(std::fs::read_to_string(file).map_err(|e| format!("the settings file: {e}"))?);
@@ -155,16 +181,11 @@ fn play(args: &Args) -> Result<i32, Box<dyn Error>> {
     let module = program.with_file_name(os::MOD);
     let (file, save) = files(args)?;
     std::fs::create_dir_all(&save)?;
-    let online = online(&file).inspect_err(|e| println!("playing offline: {e}")).ok();
     let sdk = program.with_file_name(os::INFINITY);
-    for needed in [&module, &sdk] {
-        if online.is_some() && !needed.exists() {
-            return Err(format!("{} is not next to this program.", needed.file_name().unwrap_or_default().to_string_lossy()).into());
-        }
-    }
+    let online = whole(&module, &sdk).and_then(|()| online(&file)).inspect_err(|e| println!("playing offline: {e}"));
     let game = install.join("bin").join(os::GAME);
     let ours = os::takes_mods(&game);
-    if online.is_some() && !ours {
+    if online.is_ok() && !ours {
         return Err("This Diablo III Recomp cannot load mods: install Diablo3MP's build of it.".into());
     }
     // (exit code 3: something is left for its setup, such as code that an update of the game changed)
@@ -174,7 +195,10 @@ fn play(args: &Args) -> Result<i32, Box<dyn Error>> {
         println!("The game has to be set up again.");
         return Ok(SET_UP_FIRST);
     }
-    let log = std::fs::File::create(save.join("game.log"))?;
+    let mut log = std::fs::File::create(save.join("game.log"))?;
+    if let Err(why) = &online {
+        writeln!(log, "Diablo3MP: playing offline: {why}")?;
+    }
     let mut game = Command::new(game);
     // (the gamertag also offline: the game would show this computer's user name)
     if let Some(name) = std::fs::read_to_string(&file).ok().and_then(|t| Settings(t).get("pin_name").map(str::to_string)) {
@@ -187,7 +211,7 @@ fn play(args: &Args) -> Result<i32, Box<dyn Error>> {
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
-    if let Some(online) = online {
+    if let Ok(online) = online {
         game.env("D3_MOD", &module).env("D3MP_LOG", save.join("diablo3mp.log")).env("D3MP_INFINITY", &sdk);
         game.env("D3MP_DATA", &save).envs(online);
         // (the gamertag until the SDK says it: see the mod's identity.rs)
