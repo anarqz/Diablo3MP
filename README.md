@@ -15,6 +15,8 @@ network, and the server it signs in to. Discord: https://discord.gg/ZQqmRuD4MJ
 | `rust/server` | the server program |
 | `rust/mod` | the mod: sockets, DNS, TLS, network state and account for the game |
 | `rust/starter` | sets the game up from the player's files, and starts it with the mod loaded |
+| `rust/sdk` | loads the Infinity SDK's library, for the mod and the starter |
+| `infinity-sdk` | the [Infinity SDK](https://github.com/InfinityMP/infinity-sdk): accounts, friends, passes and the server list |
 | `nx` | the patch that lets the game on a Nintendo Switch play on the same servers ([more](nx/README.md)) |
 
 ## Build
@@ -25,12 +27,19 @@ Windows x64, with [Rust](https://rustup.rs):
     cargo test --release
     cargo build --release -p diablo3mp-server
     cargo build --release -p diablo3mp-mod -p diablo3mp-starter
+    cargo clean --release -p infinity
+    cd ../infinity-sdk
+    cargo build --release --locked -p infinity --no-default-features --features system-tls --target-dir ../rust/target
 
-The programs are in `rust/target/release`. Build the mod apart from the server, as here: together, it would get the
-server's TLS library, whose license does not go with the mod's.
+The programs are in `rust/target/release`, with the Infinity SDK's library (`infinity.dll`), which the mod loads. Build the
+mod and that library apart from the server, as here: together, they would get the server's TLS library, whose license does
+not go with the mod's. `package.ps1` refuses them then.
 
-Linux x86-64, with podman (in WSL too): `linux/build.sh` tests and builds the mod and the starter in an Ubuntu 22.04
-container, into `rust/target/x86_64-unknown-linux-gnu/release`. They run on glibc 2.35 or newer with OpenSSL 3. The
+To try the starter, the mod and a server without the game and without a window, `cargo build --release -p diablo3mp-mod
+--example game` makes a stand-in for it (`rust/mod/examples/game.rs` says how to use it).
+
+Linux x86-64, with podman (in WSL too): `linux/build.sh` tests and builds the mod, the starter and the library in an Ubuntu 22.04
+container, into `rust/target/x86_64-unknown-linux-gnu/release`. They run on glibc 2.35 or newer. The
 server is plain Rust: `cargo build --release -p diablo3mp-server` on either system.
 
 ## Run a server
@@ -107,7 +116,8 @@ them from your own game files, one per line (id, points, title, description, sep
 
 [Diablo3MP's build of Diablo III Recomp](https://github.com/anarqz/Diablo3Recomp) must be unpacked in a folder: it
 loads the mod (`D3_MOD`, `source/runtime/mod_api.h` there), which the original build does not. Keep the mod's files
-together: `diablo3mp.exe` and `diablo3mp_mod.dll` are for Windows, `diablo3mp` and `libdiablo3mp_mod.so` for Linux. Once,
+together: `diablo3mp.exe`, `diablo3mp_mod.dll` and `infinity.dll` are for Windows, `diablo3mp`, `libdiablo3mp_mod.so` and
+`libinfinity.so` for Linux. Once,
 to unpack your own game files and build the game (about 20 minutes, 21 GB):
 
     diablo3mp setup --install <folder> --game <base game NSP> --update <update 2.7.7 NSP> --keys <prod.keys> [--dlc <folder>]
@@ -116,16 +126,24 @@ Your files are read where they are, and not changed. A setup that was stopped go
 
     diablo3mp play --install <folder> [--settings <file>] [--save <folder>]
 
-The settings file (`settings.ini` next to the mod), as the Infinity launcher writes it (`pin` is this device's
-key: keep the file private):
+You play with your Infinity account. The Infinity Launcher signs you in for every game on this computer; without it, sign in
+once with
+
+    diablo3mp sign-in --install <folder>
+
+which prints a page to open in a browser and the code that it has to show (`diablo3mp sign-out` ends it). The settings file
+(`settings.ini` next to the mod), as the launcher writes it:
 
     server = https://<server address>:8460
-    identity = <Identity Provider's URL>
-    pin_name = <gamertag>
-    pin = <key>
+    pin_name = <gamertag, shown also offline>
+    identity = <the Identity Provider's URL; Infinity's if left out>
+    beholder = <the URL of its list of servers and friends; Infinity's if left out>
     ca = <the server's ca.pem; next to this file if left out>
 
-Neither opens a window of its own: progress is printed, for a launcher to show. `play` ends with exit code 75 when the game
+`diablo3mp servers --install <folder>` lists the servers there are: address, name, region and players. The files of 0.3.2
+work as they are; the `pin` in them is not read.
+
+None of these opens a window of its own: progress is printed, for a launcher to show. `play` ends with exit code 75 when the game
 has to be set up (again) first, such as after an update of Diablo III Recomp.
 
 Without a server or an account, or when the server does not answer, the game starts for playing offline. The mod's log is
