@@ -8,6 +8,8 @@
 - For the Nintendo Switch: the patch names no server any more. Each time the game signs in, it asks Infinity's list and plays on
   the server that the Infinity app left for it while that is listed, or else on an official one. The server's address in the
   patch of 0.6.0 is off: update the patch, or open the Infinity app once with the game closed before you play.
+- On the Switch you can play on the official server only, for now. If you picked another one in the Infinity app, choose
+  Automatic there.
 - Server: nothing changes but the version. Players with 0.6.0 and 0.6.1 can play on either.
 
 ## 0.6.0
