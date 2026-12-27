@@ -15,7 +15,7 @@ a few of the system's, so the game calls these instead:
 | What the game does | What the patch does |
 |---|---|
 | looks up its online servers | gives it the address of the Diablo3MP server. Every other name is refused, so the game reaches nobody else |
-| connects, and checks the server's certificate | uses the Diablo3MP server's certificate authority, for this game alone |
+| connects, and checks the server's certificate | uses the certificate authority that it was built with, for this game alone |
 | asks for the player's online account | signs in to Infinity as the player who signed in to the app, and gives the game that pass and gamertag |
 | sends packets to another player | sends them through the server when the two can't reach each other |
 
@@ -24,8 +24,12 @@ the game it stays offline.
 
 The app leaves two small files for it: `romfs/infinity/login.txt`, a key that is good for playing only, and
 `romfs/infinity/server.txt`, the server that the player chose or the closest one. No server is named in the patch: the game asks
-Infinity's directory where the servers are, each time it goes online. It plays on the one from the app while that is listed, or
-else on an official one.
+Infinity's directory where the servers are, each time it goes online. It goes to the one from the app while that is listed, or
+else to an official one.
+
+**A released patch plays on the official server only.** Every Diablo3MP server makes a certificate authority of its own the first
+time it starts, and the game trusts the one that the patch was built with. A player who picked another server in the app doesn't
+get in there: picking "Automatic" leads back to the official one. For a server of your own, build the patch with its `ca.pem`.
 
 What belongs to this game, and not to the kit, is here:
 

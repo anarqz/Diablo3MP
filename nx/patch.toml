@@ -9,8 +9,8 @@ licence = "LICENSE"
 source = "https://github.com/anarqz/Diablo3MP"
 out = "../rust/target/nx"
 
-# No server is named here: the game asks Infinity's directory for those of `app`. They share one certificate authority, the
-# official server's ca.pem: build with --authority.
+# No server is named here: the game asks Infinity's directory for those of `app`. Every server makes a certificate authority of its
+# own, so a patch gets in only where the ca.pem is the one it was built with (--authority). A release has the official server's.
 certificate_name = "diablo3mp.local"
 sign_in = "token"               # game.h makes the token
 
