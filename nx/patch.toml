@@ -1,6 +1,7 @@
 # The patch for the Switch, made with the Infinity SDK's kit (infinity-sdk/switch/README.md explains every setting).
 name = "Diablo3MP"
 version_file = "../VERSION"
+# Infinity's directory has the servers under this name.
 app = "diablo3mp"
 game_id = "01001B300B9BE000"
 files = "data:/"
@@ -8,8 +9,8 @@ licence = "LICENSE"
 source = "https://github.com/anarqz/Diablo3MP"
 out = "../rust/target/nx"
 
-# Where players go who chose no other server. Its certificate authority is the server's own ca.pem: build with --authority.
-server = "https://diablo3mp.infinitymp.dev:8460"
+# No server is named here: the game asks Infinity's directory for those of `app`. They share one certificate authority, the
+# official server's ca.pem: build with --authority.
 certificate_name = "diablo3mp.local"
 sign_in = "token"               # game.h makes the token
 
