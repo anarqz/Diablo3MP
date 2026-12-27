@@ -402,8 +402,8 @@ mod tests {
 
     #[test]
     fn its_addresses() {
-        let own = "https://diablo3mp.infinitymp.dev:8460";
+        let own = "https://own.example.net:8460";
         assert_eq!(endpoints(own, ""), [own]);
-        assert_eq!(endpoints(own, " Play.Example.net , ,diablo3mp.infinitymp.dev"), [own, "https://play.example.net:8460"]);
+        assert_eq!(endpoints(own, " Play.Example.net , ,own.example.net"), [own, "https://play.example.net:8460"]);
     }
 }
