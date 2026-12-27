@@ -5,8 +5,9 @@
 - On the PC you play as before, on the same servers and with friends who still have 0.6.0. Your settings and saves stay as they are.
 - When another account signs in on your computer while Infinity does not answer, the game does not sign in to the server as the
   one before any more.
-- For the Nintendo Switch: the patch finds the servers in Infinity's list by itself, each time you go online. You play on the
-  server that you chose in the Infinity app, or else on an official one. The address in the patch of 0.6.0 is off, so update it.
+- For the Nintendo Switch: the patch names no server any more. Each time the game signs in, it asks Infinity's list and plays on
+  the server that the Infinity app left for it while that is listed, or else on an official one. The server's address in the
+  patch of 0.6.0 is off: update the patch, or open the Infinity app once with the game closed before you play.
 - Server: nothing changes but the version. Players with 0.6.0 and 0.6.1 can play on either.
 
 ## 0.6.0
