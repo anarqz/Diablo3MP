@@ -10,7 +10,9 @@
   patch of 0.6.0 is off: update the patch, or open the Infinity app once with the game closed before you play.
 - On the Switch you can play on the official server only, for now. If you picked another one in the Infinity app, choose
   Automatic there.
-- Server: nothing changes but the version. Players with 0.6.0 and 0.6.1 can play on either.
+- Server: its list of games says what each player plays on (1 PC, 2 Switch, 3 PS5), as their Infinity pass says, so the
+  launcher can show it. A player whose pass does not say it is listed as before. Players with 0.6.0 and 0.6.1 can play on
+  either.
 
 ## 0.6.0
 
