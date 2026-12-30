@@ -133,7 +133,7 @@ impl Lobby {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let s = self.state.lock().unwrap();
         let session = |id| s.presence.get(&id).and_then(|p| lobbies::session(&p.data));
-        let players = s.online.values().map(|o| Seen { id: o.player.id, name: o.player.name.clone(), session: session(o.player.id) }).collect();
+        let players = s.online.values().map(|o| Seen { id: o.player.id, name: o.player.name.clone(), platform: o.player.platform, session: session(o.player.id) }).collect();
         let games = s.games.public();
         drop(s);
         lobbies::view(at, players, &games)
@@ -454,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn a_client_connects() {
         let lobby = Arc::new(Lobby::new(Store::in_memory().unwrap(), Mode::Enforce));
-        let t = lobby.tickets.issue(Player { uid: String::new(), id: 5, name: "Deckard".into() }).unwrap();
+        let t = lobby.tickets.issue(Player { uid: String::new(), id: 5, name: "Deckard".into(), platform: None }).unwrap();
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         let server = lobby.clone();

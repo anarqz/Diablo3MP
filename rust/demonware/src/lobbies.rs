@@ -1,5 +1,6 @@
 //! The games open now with their players' gamertags, for a status page: the same JSON as the other Infinity servers'
-//! GET /seat/v1/lobbies. Nothing in it names a session or an address.
+//! GET /seat/v1/lobbies. Nothing in it names a session or an address. Each player has `platform` (1 PC, 2 Switch, 3 PS5)
+//! when their pass said it, so that a launcher can show it; left out when not known.
 //!
 //! A public game is in the hosts' list (games.rs), but only with its host. Who else is in it, and which players share a
 //! private one, comes from their presence, where the game keeps the session it is in: the host's address, the
@@ -22,6 +23,7 @@ const ADDRESS: usize = 67;
 pub struct Seen {
     pub id: u64,
     pub name: String,
+    pub platform: Option<u8>,
     pub session: Option<Session>,
 }
 
@@ -44,29 +46,41 @@ pub fn session(presence: &[u8]) -> Option<Session> {
     (ip != [0; 4] && s[..8] != [0; 8] && s[8..] != [0; 16]).then_some(s)
 }
 
+/// A player as the list shows them, with `players` and the other fields given.
+fn shown(p: &Seen, mut fields: Value) -> Value {
+    fields["name"] = json!(p.name);
+    if let Some(platform) = p.platform {
+        fields["platform"] = json!(platform);
+    }
+    fields
+}
+
 /// at: now, in milliseconds.
 pub fn view(at: u64, mut players: Vec<Seen>, games: &[Public]) -> Value {
     players.sort_by(|a, b| (a.name.to_lowercase(), a.id).cmp(&(b.name.to_lowercase(), b.id)));
     players.dedup_by_key(|p| p.id); // (one still connected twice, after a lost connection)
     let online = players.len();
     let mut lobbies = Vec::new();
-    let mut add = |kind: &str, max: usize, names: Vec<String>| {
-        let players: Vec<Value> = names.iter().map(|n| json!({"name": n, "players": 1})).collect();
+    let mut add = |kind: &str, max: usize, members: Vec<Seen>| {
+        let players: Vec<Value> = members.iter().map(|p| shown(p, json!({"players": 1}))).collect();
         lobbies.push(json!({"kind": kind, "state": "playing", "capacity": max, "players": players}));
     };
 
     for g in games {
         let max = (g.max as usize).clamp(1, MAX_PLAYERS);
         let Some(host) = players.iter().position(|p| p.id == g.host) else { continue };
-        let mut names = vec![players.remove(host).name];
-        players.retain(|p| {
-            let here = names.len() < max && g.session.is_some() && p.session == g.session;
-            if here {
-                names.push(p.name.clone());
+        let mut members = vec![players.remove(host)];
+        let (mut rest, mut room) = (Vec::new(), max - 1);
+        for p in players.drain(..) {
+            if room > 0 && g.session.is_some() && p.session == g.session {
+                members.push(p);
+                room -= 1;
+            } else {
+                rest.push(p);
             }
-            !here
-        });
-        add("match", max, names);
+        }
+        players = rest;
+        add("match", max, members);
     }
 
     // Not listed: a game among friends when two or more share it. Alone, a player may as well be in the menus.
@@ -74,20 +88,22 @@ pub fn view(at: u64, mut players: Vec<Seen>, games: &[Public]) -> Value {
     for s in players.iter().filter_map(|p| p.session) {
         *shared.entry(s).or_default() += 1;
     }
-    let mut private: Vec<(Session, Vec<String>)> = Vec::new();
-    players.retain(|p| {
-        let Some(s) = p.session.filter(|s| (2..=MAX_PLAYERS).contains(&shared[s])) else { return true };
+    let mut private: Vec<(Session, Vec<Seen>)> = Vec::new();
+    let mut idle = Vec::new();
+    for p in players {
+        let Some(s) = p.session.filter(|s| (2..=MAX_PLAYERS).contains(&shared[s])) else {
+            idle.push(shown(&p, json!({"players": 1, "searching": false})));
+            continue;
+        };
         match private.iter_mut().find(|(k, _)| *k == s) {
-            Some((_, names)) => names.push(p.name.clone()),
-            None => private.push((s, vec![p.name.clone()])),
+            Some((_, members)) => members.push(p),
+            None => private.push((s, vec![p])),
         }
-        false
-    });
-    for (_, names) in private {
-        add("friend", MAX_PLAYERS, names);
+    }
+    for (_, members) in private {
+        add("friend", MAX_PLAYERS, members);
     }
 
-    let idle: Vec<Value> = players.iter().map(|p| json!({"name": p.name, "players": 1, "searching": false})).collect();
     json!({
         "at": at,
         "players": {"online": online, "inLobbies": online - idle.len(), "searching": 0},
@@ -115,7 +131,7 @@ mod tests {
     }
 
     fn seen(id: u64, name: &str, s: u8) -> Seen {
-        Seen { id, name: name.into(), session: (s != 0).then_some([s; 24]) }
+        Seen { id, name: name.into(), platform: None, session: (s != 0).then_some([s; 24]) }
     }
 
     fn names(v: &Value) -> Vec<&str> {
@@ -147,6 +163,16 @@ mod tests {
         assert_eq!(kinds, [("match", vec!["Host", "Guest"]), ("friend", vec!["Ana", "Bia"])]);
         assert_eq!(names(&v["idle"]), ["Menu"]);
         assert_eq!(v["players"], json!({"online": 5, "inLobbies": 4, "searching": 0}));
+    }
+
+    #[test]
+    fn what_each_plays_on() {
+        let on = |id, name: &str, s, platform| Seen { platform, ..seen(id, name, s) };
+        let players = vec![on(1, "Host", 7, Some(2)), on(2, "Guest", 7, None), on(3, "Ana", 8, Some(1)), on(4, "Bia", 8, Some(3)), on(5, "Menu", 0, Some(2))];
+        let v = view(0, players, &[Public { host: 1, max: 4, session: Some([7; 24]) }]);
+        assert_eq!(v["lobbies"][0]["players"], json!([{"name": "Host", "players": 1, "platform": 2}, {"name": "Guest", "players": 1}]));
+        assert_eq!(v["lobbies"][1]["players"], json!([{"name": "Ana", "players": 1, "platform": 1}, {"name": "Bia", "players": 1, "platform": 3}]));
+        assert_eq!(v["idle"], json!([{"name": "Menu", "players": 1, "searching": false, "platform": 2}]));
     }
 
     #[test]

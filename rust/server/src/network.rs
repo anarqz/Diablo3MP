@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use base64::{engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD}, Engine};
 use demonware::auth::{account_id, Carried};
 use demonware::lobby::Lobby;
 use demonware::log;
@@ -173,7 +173,7 @@ impl Network {
                 passes.insert(id, Pass { text: who.identity.clone(), uid: p.id.clone(), server, at: Instant::now(), seated: false });
             }
         }
-        Ok(player(&p, id, who.guest))
+        Ok(player(&p, id, who.guest, plays_on(&who.identity)))
     }
 
     /// Runs for good: tells the SDK who plays here, ends the play of accounts that were banned or deleted, and keeps
@@ -255,9 +255,18 @@ impl Network {
     }
 }
 
-fn player(p: &token::Player, id: u64, guest: u8) -> Player {
+/// A guest plays on the console of the account they are a guest of.
+fn player(p: &token::Player, id: u64, guest: u8, platform: Option<u8>) -> Player {
     let name = if guest == 0 { p.name.clone() } else { format!("{} {}", p.name, guest + 1) };
-    Player { uid: if guest == 0 { p.id.clone() } else { String::new() }, id: id + guest as u64, name }
+    Player { uid: if guest == 0 { p.id.clone() } else { String::new() }, id: id + guest as u64, name, platform }
+}
+
+/// What the player of a pass plays on: 1 PC, 2 Switch, 3 PS5, as the software that asked Identity for it said of itself
+/// (its claim "platform"; NobodyPlaysLonelyNow's seat reads it the same way). Anything else: not known. For a pass the SDK
+/// took: this reads it and checks nothing (the SDK's Player doesn't have it).
+fn plays_on(pass: &str) -> Option<u8> {
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(pass.split('.').nth(1)?).ok()?).ok()?;
+    claims["platform"].as_u64().filter(|p| (1..=3).contains(p)).map(|p| p as u8)
 }
 
 /// None: the answer does not say whose accounts they are.
@@ -278,6 +287,20 @@ mod tests {
     use serde_json::json;
 
     const HERE: &str = "https://play.example.net:8460";
+
+    #[test]
+    fn what_a_pass_says_it_plays_on() {
+        let pass = |claims: &str| format!("e30.{}.x", URL_SAFE_NO_PAD.encode(claims));
+        assert_eq!(plays_on(&pass(r#"{"sub":"a","platform":2}"#)), Some(2));
+        assert_eq!(plays_on(&pass(r#"{"platform":1}"#)), Some(1));
+        assert_eq!(plays_on(&pass(r#"{"platform":3}"#)), Some(3));
+        for nothing in [r#"{"sub":"a"}"#, r#"{"platform":0}"#, r#"{"platform":4}"#, r#"{"platform":"2"}"#, r#"{"platform":-1}"#] {
+            assert_eq!(plays_on(&pass(nothing)), None, "{nothing}");
+        }
+        assert_eq!(plays_on("not a pass"), None);
+        let ana = token::Player { id: "a".repeat(32), name: "Ana".into(), since: 0, until: 0 };
+        assert_eq!(player(&ana, 8, 1, Some(2)).platform, Some(2), "a guest plays on the same console");
+    }
 
     struct Folder(std::path::PathBuf);
 

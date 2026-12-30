@@ -19,6 +19,8 @@ pub struct Player {
     /// The account id the game has for itself: friends, parties and tickets all use it.
     pub id: u64,
     pub name: String,
+    /// What the player plays on, as their pass says (1 PC, 2 Switch, 3 PS5): to be shown, never to be relied on. None: not known.
+    pub platform: Option<u8>,
 }
 
 struct Live {
@@ -93,7 +95,7 @@ mod tests {
     #[test]
     fn located_at_any_bit() {
         let tickets = Tickets::default();
-        let p = Player { uid: String::new(), id: 42, name: "A".into() };
+        let p = Player { uid: String::new(), id: 42, name: "A".into(), platform: None };
         let t = tickets.issue(p.clone()).unwrap();
         for shift in 0..8 {
             let mut b = vec![0u8; 9 + SIZE + 1];
